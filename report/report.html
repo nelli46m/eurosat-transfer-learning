@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Transfer learning vs. training from scratch on small data (EuroSAT)</title>
+<style>
+  @page { size: A4; margin: 15mm 16mm 15mm 16mm; }
+  body { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; font-size: 9.6pt; line-height: 1.38;
+         color: #111; margin: 0; }
+  h1 { font-size: 15pt; margin: 0 0 2pt 0; }
+  .sub { color: #444; font-size: 9.4pt; margin-bottom: 8pt; }
+  h2 { font-size: 11.2pt; margin: 10pt 0 3pt 0; border-bottom: 1px solid #bbb; padding-bottom: 1pt; }
+  h3 { font-size: 10pt; margin: 7pt 0 2pt 0; }
+  p { margin: 3pt 0 5pt 0; text-align: justify; }
+  ul { margin: 2pt 0 5pt 0; padding-left: 16pt; }
+  li { margin: 1pt 0; }
+  table { border-collapse: collapse; margin: 4pt auto 3pt auto; font-size: 8.8pt; }
+  th, td { border-top: 1px solid #ccc; border-bottom: 1px solid #ccc; padding: 2pt 6pt; text-align: center; }
+  th { background: #f0f0f4; }
+  td:first-child, th:first-child { text-align: left; }
+  .cap { font-size: 8.6pt; color: #333; margin: 2pt 6pt 8pt 6pt; text-align: justify; }
+  .cap b { color: #000; }
+  figure { margin: 4pt 0 4pt 0; text-align: center; break-inside: avoid; }
+  figure img { width: 78%; }
+  .row { display: flex; gap: 8pt; }
+  .row figure { flex: 1; }
+  .row figure img { width: 100%; }
+  .q { background: #f4f6fb; border-left: 3px solid #3b5bdb; padding: 4pt 8pt; margin: 4pt 0 6pt 0; }
+  .ans { background: #f3faf3; border-left: 3px solid #2b8a3e; padding: 4pt 8pt; margin: 4pt 0 6pt 0; }
+  code { font-family: Consolas, monospace; font-size: 8.6pt; background: #f3f3f3; padding: 0 2px; }
+  .avoid { break-inside: avoid; }
+</style>
+</head>
+<body>
+
+<h1>Transfer learning versus training from scratch on small data</h1>
+<div class="sub">Deep Learning &mdash; Independent Work, Topic 2 &nbsp;|&nbsp; Dataset: EuroSAT RGB &nbsp;|&nbsp; Nelli M. &nbsp;|&nbsp; December 2026</div>
+
+<h2>1. Question</h2>
+<div class="q"><b>At how many labelled examples per class does an ImageNet-pretrained backbone stop being
+necessary, and when does full fine-tuning overtake a frozen backbone?</b></div>
+<p>We study this on EuroSAT RGB, a satellite-image dataset whose domain (top-down Sentinel-2 views of
+fields, forests, rivers, towns) is very different from ImageNet. A ResNet-18 is trained in three ways,
+<i>from scratch</i>, with a <i>frozen</i> ImageNet backbone and a new head, and with <i>full fine-tuning</i>
+using a smaller learning rate for the backbone. We use label budgets of 10 to 500 examples per class and
+3 seeds, with the same architecture, data and training budget for every method.</p>
+
+<h2>2. Setup</h2>
+<p><b>Data.</b> EuroSAT RGB (Helber et al., 2019): 27&thinsp;000 RGB patches of 64&times;64 px in 10 land-use
+classes (2&thinsp;000&ndash;3&thinsp;000 per class). There is no official test split, so one fixed stratified split is made
+with <code>split_seed=0</code>: 20&nbsp;% of each class is the <b>test set</b> (5&thinsp;400 images), 100 images per class
+the <b>validation set</b> (1&thinsp;000), and the remaining 20&thinsp;600 images the training pool. A label budget of
+<i>k</i> per class draws <i>k</i> images of every class from the pool with the run seed. The subsets are nested
+(for one seed, the 10 images are part of the 50). Budgets: <i>k</i> &isin; {10, 25, 50, 100, 250, 500}, i.e.
+100 to 5&thinsp;000 labelled images.</p>
+<p><b>Model and methods.</b> torchvision ResNet-18 (11.2&thinsp;M parameters, ReLU + batch norm residual blocks).
+In all three methods the 1000-way ImageNet layer is replaced by the same new <code>Linear(512,&nbsp;10)</code> head
+(Xavier-uniform weights, zero bias: the initialization for a layer followed by softmax).</p>
+<ul>
+<li><b>Scratch</b> (baseline): random initialization, all parameters trained with one learning rate.</li>
+<li><b>Frozen</b>: ImageNet weights; every backbone parameter has <code>requires_grad=False</code>, so back-propagation stops
+at the head and the backbone is not given to the optimizer (5&thinsp;130 trainable parameters). Its BatchNorm layers are kept in
+eval mode, so that the ImageNet running statistics are not overwritten by our small batches.</li>
+<li><b>Fine-tune</b>: ImageNet weights, everything trained, with <b>two learning rates</b> (two AdamW parameter groups):
+backbone 0.0003, new head 0.003.</li>
+</ul>
+<p><b>Training.</b> Identical for all methods: AdamW (weight decay 10<sup>&minus;4</sup>), batch size 64, 5&nbsp;% linear
+warm-up followed by cosine decay, cross-entropy loss. Augmentation: rotation by a multiple of 90&deg;, flip,
+and a random crop of 80&ndash;100&nbsp;% of the side; all of these preserve the label for satellite images. Inputs are normalized
+with the ImageNet mean/std. The <b>training budget</b> is a fixed number of gradient steps per label budget,
+the same for the three methods: 300, 300, 400, 500, 750, 1000 steps for <i>k</i> = 10&hellip;500 (from 192 epochs at
+<i>k</i>=10 to 12.8 epochs at <i>k</i>=500). Validation accuracy is measured 10 times per run and the
+best-validation weights are kept (early stopping by model selection). The <b>test set is evaluated exactly once
+per run</b>, with those weights. Images are used at their native 64&times;64 resolution. All runs used a laptop CPU
+(16 threads), taking on average 2.7 / 0.5 / 2.7 min per run (scratch / frozen / fine-tune).</p>
+<p><b>Hyper-parameters (validation set only).</b> Learning rates were chosen on the validation set at
+<i>k</i>&nbsp;=&nbsp;50 with a separate seed (100); the test set was not evaluated during tuning (Table&nbsp;1).
+The chosen values were then used for all budgets and seeds.
+<b>Seeds and reproducibility.</b> Main result: seeds 0, 1, 2 (mean&nbsp;&plusmn;&nbsp;standard deviation).
+The seed fixes the label subset, the head initialization, the batch order and the augmentation. All
+82 runs are in <code>results/results.csv</code> and are reproduced by one command,
+<code>python run_all.py</code>, from the fixed file <code>configs/experiments.json</code>.</p>
+
+<div class="avoid">
+<table>
+<tr><th>Method</th><th>Grid</th><th>Validation accuracy (%) per value (chosen in bold)</th></tr>
+<tr><td>Scratch</td><td>lr</td><td>0.0003: 74.5; <b>0.001: 77.0</b>; 0.003: 75.1</td></tr>
+<tr><td>Frozen</td><td>lr</td><td>0.001: 84.1; <b>0.003: 86.0</b>; 0.01: 85.8</td></tr>
+<tr><td>Fine-tune</td><td>lr backbone (head lr 0.003)</td><td>1e-05: 83.0; 3e-05: 86.1; 0.0001: 90.0; <b>0.0003: 91.3</b></td></tr>
+</table>
+<div class="cap"><b>Table 1.</b> Learning-rate selection on the validation set (<i>k</i> = 50 labels per class, seed 100).
+The fine-tuning head uses the best frozen head learning rate.</div>
+</div>
+
+<h2>3. Results</h2>
+<div class="avoid">
+<table>
+<tr><th>Labels / class</th><th>Images</th><th>Scratch</th><th>Frozen</th><th>Fine-tune</th><th>FT &minus; scratch</th><th>FT &minus; frozen</th></tr>
+<tr><td>10</td><td>100</td><td>60.5&nbsp;±&nbsp;0.7</td><td>79.0&nbsp;±&nbsp;1.1</td><td><b>82.0&nbsp;±&nbsp;0.2</b></td><td>+21.4&nbsp;±&nbsp;0.9</td><td>+2.9&nbsp;±&nbsp;1.0</td></tr>
+<tr><td>25</td><td>250</td><td>70.4&nbsp;±&nbsp;0.8</td><td>83.3&nbsp;±&nbsp;0.6</td><td><b>87.0&nbsp;±&nbsp;0.9</b></td><td>+16.6&nbsp;±&nbsp;0.7</td><td>+3.8&nbsp;±&nbsp;1.0</td></tr>
+<tr><td>50</td><td>500</td><td>75.5&nbsp;±&nbsp;0.1</td><td>86.2&nbsp;±&nbsp;0.6</td><td><b>90.8&nbsp;±&nbsp;1.2</b></td><td>+15.3&nbsp;±&nbsp;1.3</td><td>+4.6&nbsp;±&nbsp;0.6</td></tr>
+<tr><td>100</td><td>1000</td><td>80.3&nbsp;±&nbsp;1.7</td><td>87.6&nbsp;±&nbsp;0.9</td><td><b>92.8&nbsp;±&nbsp;0.8</b></td><td>+12.5&nbsp;±&nbsp;2.1</td><td>+5.2&nbsp;±&nbsp;1.0</td></tr>
+<tr><td>250</td><td>2500</td><td>82.9&nbsp;±&nbsp;1.2</td><td>89.3&nbsp;±&nbsp;0.2</td><td><b>94.5&nbsp;±&nbsp;0.4</b></td><td>+11.6&nbsp;±&nbsp;1.4</td><td>+5.2&nbsp;±&nbsp;0.3</td></tr>
+<tr><td>500</td><td>5000</td><td>85.5&nbsp;±&nbsp;0.1</td><td>89.9&nbsp;±&nbsp;0.3</td><td><b>95.6&nbsp;±&nbsp;0.2</b></td><td>+10.1&nbsp;±&nbsp;0.3</td><td>+5.7&nbsp;±&nbsp;0.3</td></tr>
+</table>
+<div class="cap"><b>Table 2.</b> Main result: test accuracy (%) of ResNet-18 on the 5&thinsp;400 EuroSAT test images,
+mean &plusmn; standard deviation over 3 seeds. The last two columns are paired differences (same seed, same labelled images), in percentage points.
+Best method per row in bold.</div>
+</div>
+
+<figure>
+<img src="../figures/fig1_accuracy_vs_labels.png" alt="Test accuracy versus labels per class">
+<div class="cap"><b>Figure 1.</b> Test accuracy (%) against the number of labelled training examples per class (log scale), one line per method.
+Shaded bands are &plusmn;1 standard deviation over 3 seeds. Same architecture, data and number of gradient steps for the three methods.</div>
+</figure>
+
+<p><b>Pretraining is necessary at every budget we tested.</b> Fine-tuning beats scratch by 21.4&nbsp;pp at 10 labels per class
+(82.0&nbsp;% vs 60.5&nbsp;%) and still by 10.1&nbsp;pp at 500 (95.6&nbsp;% vs 85.5&nbsp;%). The gap shrinks
+roughly linearly in log(<i>k</i>) (Figure&nbsp;2). A least-squares fit of the paired gap, gap&nbsp;=&nbsp;<i>a</i>&nbsp;+&nbsp;<i>b</i>&middot;log<sub>10</sub><i>k</i>,
+gives <i>b</i>&nbsp;=&nbsp;-6.3&nbsp;pp per decade and reaches zero only at <i>k</i>*&nbsp;&asymp;&nbsp;15&#8239;000 labels per class. That is far beyond the
+1&thinsp;500&ndash;2&thinsp;300 images per class that EuroSAT contains. The frozen backbone loses its advantage over scratch faster
+(18.5&nbsp;pp at 10 labels, 4.4&nbsp;pp at 500; extrapolated crossover <i>k</i>*&nbsp;&asymp;&nbsp;1&#8239;400 per class).</p>
+<p><b>Fine-tuning overtakes the frozen backbone immediately.</b> It is better at every budget, already at 10 labels per class (+2.9&nbsp;pp),
+and in 18 of the 18 paired (budget, seed) comparisons. Its advantage <i>grows</i> with the number of labels
+(+5.7&nbsp;pp at 500; fitted slope +1.6&nbsp;pp per decade), because the frozen model plateaus near 89.9&nbsp;% while fine-tuning keeps improving.</p>
+
+<figure>
+<img src="../figures/fig4_gaps.png" alt="Paired accuracy differences" style="width:70%">
+<div class="cap"><b>Figure 2.</b> Paired test-accuracy differences (percentage points, mean &plusmn; std over seeds) against labels per class (log scale).
+Purple: what ImageNet pretraining adds to fine-tuning. Brown: what frozen ImageNet features add over scratch. Orange: what adapting the backbone adds over a frozen one.</div>
+</figure>
+
+<h3>3.1 Extra experiment (topic suggestion): a backbone learning rate that is too large</h3>
+<p>Fine-tuning was repeated with backbone learning rates 3&times;, 10&times; and 33&times; larger than the tuned one, keeping the head at 0.003
+(Table&nbsp;3, Figure&nbsp;3 left; 1 seed). With 10<sup>&minus;2</sup>, as large as the head's rate, test accuracy falls to
+64.6 / 77.4 / 89.0&nbsp;% at 10 / 50 / 100 labels per class, compared with 82.1 / 91.3 / 91.9&nbsp;%
+for the tuned 0.0003. With 10 and 50 labels this is <b>worse than the frozen backbone</b> (80.2 / 86.6&nbsp;%), i.e. training the backbone
+with a large rate is worse than not training it at all. With 100 labels it is still 89.0 vs 87.4&nbsp;%. The damage is largest when labels are fewest.
+A moderately larger rate (10<sup>&minus;3</sup>) costs little at 10 labels (80.3&nbsp;%) and is even the best value at 100 labels
+(93.9&nbsp;%). The best backbone learning rate grows with the amount of labelled data.</p>
+
+<h3>3.2 Extra ablation (not required by the topic): a different backbone, MobileNetV2</h3>
+<p>The whole comparison was repeated with MobileNetV2 (3.5&thinsp;M parameters, depthwise-separable inverted residual blocks), with the same learning rates and
+budgets 10 / 50 / 100 (1 seed; Table&nbsp;4, Figure&nbsp;3 right).</p>
+
+<div class="row avoid">
+<div style="flex:1">
+<table>
+<tr><th>Labels</th><th>0.0003</th><th>0.001</th><th>0.003</th><th>0.01</th><th>Frozen</th></tr>
+<tr><td>10</td><td>82.1</td><td>80.3</td><td>76.6</td><td>64.6</td><td>80.2</td></tr>
+<tr><td>50</td><td>91.3</td><td>91.0</td><td>91.0</td><td>77.4</td><td>86.6</td></tr>
+<tr><td>100</td><td>91.9</td><td>93.9</td><td>92.7</td><td>89.0</td><td>87.4</td></tr>
+</table>
+<div class="cap"><b>Table 3.</b> Fine-tuning test accuracy (%) for different backbone learning rates (columns; head lr fixed at 0.003), with the frozen backbone as reference. 1 seed.</div>
+</div>
+<div style="flex:1.45">
+<table>
+<tr><th rowspan="2">Labels</th><th colspan="3">ResNet-18</th><th colspan="3">MobileNetV2</th></tr>
+<tr><th>Scr.</th><th>Froz.</th><th>FT</th><th>Scr.</th><th>Froz.</th><th>FT</th></tr>
+<tr><td>10</td><td>60.0</td><td>80.2</td><td>82.1</td><td>48.5</td><td>77.5</td><td>79.6</td></tr>
+<tr><td>50</td><td>75.6</td><td>86.6</td><td>91.3</td><td>61.2</td><td>81.5</td><td>90.2</td></tr>
+<tr><td>100</td><td>81.1</td><td>87.4</td><td>91.9</td><td>65.7</td><td>83.5</td><td>91.7</td></tr>
+</table>
+<div class="cap"><b>Table 4.</b> Backbone ablation, test accuracy (%), 1 seed (the same seed for both architectures).</div>
+</div>
+</div>
+
+<div class="row">
+<figure>
+<img src="../figures/fig2_backbone_lr.png" alt="Fine-tuning accuracy versus backbone learning rate">
+<div class="cap"><b>Figure 3 (left).</b> Fine-tuning test accuracy (%) against the backbone learning rate (log scale) for 10, 50 and 100 labels per class.
+Dotted lines: frozen backbone.</div>
+</figure>
+<figure>
+<img src="../figures/fig3_backbone_ablation.png" alt="Backbone ablation">
+<div class="cap"><b>Figure 3 (right).</b> Test accuracy (%) against labels per class (log scale) for ResNet-18 (solid) and MobileNetV2 (dashed), three methods each.</div>
+</figure>
+</div>
+
+<h2>4. Discussion</h2>
+<p><b>Why scratch needs so many labels.</b> A ResNet-18 has 11&thinsp;M parameters. With 100&ndash;1&thinsp;000 labelled images it is a
+high-variance model. At 10 labels per class it fits its (augmented) training batches almost perfectly (100&nbsp;% training accuracy at the end of training)
+but reaches only 60.5&nbsp;% on the test set, even with augmentation and weight decay: it overfits. A pretrained backbone acts as a strong prior. Its
+convolutional filters (edges, colour blobs, oriented textures) were learned from 1.2&thinsp;M images, and these low-level features also describe fields,
+roads and water. The frozen model fits only 5&thinsp;130 parameters, so with 10 labels per class it already reaches 79.0&nbsp;%. Scratch needs
+100 labels per class to reach that. At 250&ndash;500 labels per class the problem of scratch changes: its training accuracy drops to 87&nbsp;%
+and its best validation checkpoint comes at 97&nbsp;% of the steps. It is now <i>under-trained</i> within the fixed step budget, while
+the pretrained models start from a good solution and need fewer steps.</p>
+<p><b>Why fine-tuning beats the frozen backbone so early, and more with more labels.</b> The source and target domains are different.
+ImageNet's high-level features (layer&nbsp;4: object parts of animals, cars, furniture) do not separate <i>AnnualCrop</i> from
+<i>PermanentCrop</i> or <i>Highway</i> from <i>River</i>. A linear head on frozen features is therefore limited by those features,
+and the frozen curve flattens. Fine-tuning adapts the higher layers to the new domain. It also re-estimates the batch-norm statistics for satellite
+images, while the frozen model keeps ImageNet's. Every additional label helps it, so the gap to frozen widens. This differs from the
+ants-vs-bees lab, where both classes are ImageNet classes and frozen and fine-tuned models were close. How useful freezing is depends on the
+distance between source and target.</p>
+<p><b>Why the backbone needs a small learning rate.</b> The pretrained weights are a good initialization, close to a good solution.
+Large Adam updates (lr 10<sup>&minus;2</sup>) move them far from it in the first steps. This is forgetting of the
+pretrained features: the network then effectively trains from a damaged initialization. With few labels there is not enough data to
+learn the features again, so it ends below the frozen model. With more labels it can recover more, and a larger step size becomes useful (Table&nbsp;3). The head starts from random and must move a lot, so it gets the larger rate. Two parameter groups (discriminative learning rates)
+give both. The warm-up also limits the damage caused by the random head's large initial gradients.</p>
+<p><b>Backbone ablation.</b> MobileNetV2 shows the same ordering of the three methods, so the conclusion does not depend on
+ResNet-18. Its exact numbers differ because its features and normalization differ, and its learning rates were not re-tuned.</p>
+<p><b>Limitations.</b> (i) The learning rates were tuned once, at 50 labels per class with one seed, and reused everywhere. The best fine-tuning backbone rate lay at
+the edge of the grid, and Table&nbsp;3 shows that the best rate depends on the budget (10<sup>&minus;3</sup> is better at 100 labels).
+Scratch would probably also prefer different settings at 500 labels. Re-tuning per budget would likely raise all curves somewhat. (ii) The fixed number of steps is fair across methods,
+but at 500 labels it gives scratch only 12.8 epochs and it is still improving. Longer training would narrow its gap, so our crossover estimates hold for
+this training budget and are probably too pessimistic for scratch. (iii) The crossover points are extrapolations of a log-linear fit beyond the measured range (&le;&nbsp;500 per class).
+(iv) Images were used at 64&times;64 px, while ImageNet models were trained at 224&times;224. Upsampling would likely help the pretrained models
+further, but it was too slow for a CPU. (v) The validation set (100 per class) is larger than the training set at small budgets, which is unrealistic
+in a real low-label setting. (vi) 3 seeds for the main result and one seed for the extras.</p>
+
+<h2>5. Conclusion</h2>
+<div class="ans">On EuroSAT RGB with ResNet-18, an ImageNet-pretrained backbone is <b>necessary at every label budget from 10 to 500 per class</b>.
+Fine-tuning beats training from scratch by 21.4&nbsp;pp at 10 labels and still by 10.1&nbsp;pp at 500 labels per class. Extrapolating, scratch would match
+frozen ImageNet features at about 1&#8239;400 labels per class, and match fine-tuning only at about 15&#8239;000 per class, more than the dataset contains.
+<b>Full fine-tuning with a 10&times; smaller backbone learning rate overtakes the frozen backbone already at 10 labels per class</b> (+2.9&nbsp;pp), and its advantage
+grows with the number of labels (+5.7&nbsp;pp at 500), because satellite images are far from ImageNet and the features must adapt. The smaller
+backbone learning rate is essential with few labels: with 10 or 50 labels per class, a 33&times; larger one makes fine-tuning worse than not training the backbone at all.</div>
+
+<p style="font-size:8.4pt;color:#444;margin-top:8pt"><b>References.</b> P. Helber, B. Bischke, A. Dengel, D. Borth. EuroSAT: A novel dataset and deep learning
+benchmark for land use and land cover classification. <i>IEEE J-STARS</i>, 2019. &nbsp; K. He et al. Deep residual learning for image recognition. <i>CVPR</i>, 2016.
+&nbsp; M. Sandler et al. MobileNetV2: inverted residuals and linear bottlenecks. <i>CVPR</i>, 2018. &nbsp; PyTorch transfer-learning tutorial and torchvision models
+(code adaptation cited in the README).</p>
+
+</body>
+</html>

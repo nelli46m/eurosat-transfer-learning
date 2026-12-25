@@ -1,0 +1,9 @@
+,ft_minus_frozen,ft_minus_frozen,ft_minus_scratch,ft_minus_scratch,frozen_minus_scratch,frozen_minus_scratch
+,mean,std,mean,std,mean,std
+budget,,,,,,
+10,2.94,0.95,21.43,0.9,18.49,1.8
+25,3.75,0.97,16.59,0.68,12.83,0.39
+50,4.61,0.58,15.31,1.32,10.7,0.74
+100,5.18,0.99,12.55,2.15,7.37,1.18
+250,5.23,0.26,11.6,1.42,6.36,1.18
+500,5.72,0.28,10.09,0.29,4.37,0.4
